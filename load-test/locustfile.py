@@ -35,14 +35,19 @@ def build_schedule(pattern, duration, base, peak, seed):
 
 
 SCHEDULE = build_schedule(PATTERN, DURATION, BASE, PEAK, SEED)
-
+TEXTS = [
+    "I love this product",
+    "The delivery was late and the packaging was damaged, very disappointing.",
+    "Great value for the price, works exactly as described and arrived early.",
+    "Not sure how I feel about this, it has some good points but also some problems.",
+]
 
 class InferenceUser(HttpUser):
     wait_time = constant_throughput(1)  # at most 1 request/s per user
 
     @task
     def predict(self):
-        self.client.post("/predict", json={"text": "I love this product"})
+        self.client.post("/predict", json={"text": random.choice(TEXTS)})
 
 
 class TrafficPattern(LoadTestShape):

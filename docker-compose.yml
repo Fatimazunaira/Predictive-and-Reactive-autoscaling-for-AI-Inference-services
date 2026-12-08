@@ -1,6 +1,7 @@
 services:
   model:
-    build: ./model-service
+    build: ${MODEL_DIR:-./model-service}
+    image: autoscaler-model-${MODEL_TAG:-toy}
     cpus: 0.5
 
   nginx:
