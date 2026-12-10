@@ -2,7 +2,7 @@
 
 Cloud Computing (SE-315), Track A. This file records what we built, what we measured, and what we observed. It is updated after every step.
 
-Last updated: 8 Dec 2026 (Step 6 reactive scaler written and tuned in 3 trials; official runs pending)
+Last updated: 11 Dec 2026 (Step 8 analysis tables done; write-up, demo and Assignment 2 remaining)
 
 ---
 
@@ -20,9 +20,9 @@ Last updated: 8 Dec 2026 (Step 6 reactive scaler written and tuned in 3 trials; 
 | 3 | Three traffic patterns (Locust load shapes) | Done. Patterns validated on toy model; rerun with `PEAK=25`, `BASE=4` for DistilBERT |
 | 4 | Metrics collector | Done (test run passed) |
 | 5 | Fixed provisioning baseline (5 replicas) | Done. 6 runs (3 patterns x 2), 0 errors in all; slow = over 300 ms; p95 within 500 ms on `daily` and `growth`, above it on `spikes` |
-| 6 | Reactive autoscaler | Scaler written (`controller/reactive.py`), 3 trial runs done, 2 bugs fixed (Nginx stalls, flapping). **Official runs (3 patterns x 2) pending** |
-| 7 | Predictive autoscaler | Not started |
-| 8 | Analysis and write-up | Not started |
+| 6 | Reactive autoscaler | Done. 6 official runs (3 patterns x 2), 0 errors; about 30 percent fewer replicas than fixed; matches fixed p95 on `daily` and `growth`, much worse on `spikes` |
+| 7 | Predictive autoscaler | Done. 6 official runs (3 patterns x 2); 0 errors except spikes run 2 (16 HTTP 502). No clear gain on `daily` or `spikes`; fewer slow requests on `growth` at about 18 percent more replicas (section 8d). Fourth pattern `bursts` added afterwards: predictive gives p95 of about 750 ms against about 2,000 for reactive (fixed 638) at similar replica-hours per request served |
+| 8 | Analysis and write-up | Analysis script run on all 24 runs (section 8e). Plots and report text not done |
 
 **Key numbers so far (DistilBERT with lock, current)**
 
@@ -536,7 +536,7 @@ Observations:
 
 **Method.** 5 replicas running the whole time (no autoscaling), `PEAK=25`, `BASE=4`, `DURATION=600`, `SEED=42`, collector running with `--duration 610`. One script, `run_fixed.ps1`, ran all six runs in order (run 1 of each pattern, then run 2), restarting the containers and waiting 60 s after the first successful request before each run. Total about 70 minutes, started 21:16, finished 22:26 on 3 Dec 2026.
 
-**Files** (in `results\`, not in git because `results/` is ignored): `fixed_<pattern>_run<n>_metrics.csv` (collector), `fixed_<pattern>_run<n>_stats.csv`, `_stats_history.csv`, `_failures.csv` and `_locust.log` (Locust).
+**Files** (in `results\`; `.gitignore` now excludes only `__pycache__`, `*.pyc`, `*.pkl` and `.venv`): `fixed_<pattern>_run<n>_metrics.csv` (collector), `fixed_<pattern>_run<n>_stats.csv`, `_stats_history.csv`, `_failures.csv` and `_locust.log` (Locust).
 
 **Results**
 
@@ -595,7 +595,280 @@ All p95 values are cumulative over the whole 600 s run. Average rps is collector
 - One 5 s window at 280 s showed p95 1,043 ms at 5.4 rps after the 270 s scale-down; the 15 s warm-up rule stopped it from triggering a scale-up.
 - The fixed baseline was run with the old `nginx.conf` (no timeouts). The change only matters when a connection fails, and the baseline showed 0 errors and `serving` equal to 5, but this was not tested. The baseline can be rerun with the new config if exact equality is needed.
 
-**Next.** Six official runs (3 patterns x 2, 600 s) with `run_reactive.ps1`, files named `reactive_<pattern>_run<n>`.
+**Official runs (8 Dec 2026).** `run_reactive.ps1`, 600 s, `PEAK=25`, `BASE=4`, `SEED=42`, start at 1 replica, settings as listed above. The script was started twice (the first start was stopped after about a minute); the results below are from the complete second start, and the `daily` run 1 scaling table matches run 2 closely.
+
+| Run | Requests (Locust) | Errors | p95 collector | Slow (>300 ms) | Average replicas | Replica-hours | Scaling actions |
+|-----|------------------:|-------:|--------------:|---------------:|-----------------:|--------------:|----------------:|
+| daily run 1 | 8,709 | 0 | 347 ms | 622 (7.1%) | 3.45 | 0.585 | 8 |
+| daily run 2 | 8,707 | 0 | 368 ms | 741 (8.4%) | 3.46 | 0.586 | 8 |
+| spikes run 1 | 3,976 | 0 | 1,704 ms | 1,254 (31.0%) | 3.56 | 0.603 | 26 |
+| spikes run 2 | 4,094 | 0 | 1,490 ms | 1,267 (30.6%) | 3.58 | 0.607 | 24 |
+| growth run 1 | 8,715 | 0 | 402 ms | 939 (10.6%) | 3.46 | 0.586 | 6 |
+| growth run 2 | 8,723 | 0 | 359 ms | 691 (7.8%) | 3.47 | 0.588 | 6 |
+
+Slow percentages use the collector's request totals (8,804, 8,802, 4,042, 4,146, 8,823, 8,830). Replica-hours cover the 610 s collection window; compare with fixed through average replicas (5.0 for fixed), not replica-hours.
+
+**Observations**
+
+- **Cost.** Average replicas were 3.45 to 3.58 against 5.0 for the fixed setup, which is about 31 percent fewer replica-hours on `daily` and `growth` and about 29 percent on `spikes`.
+- **`daily` and `growth`.** p95 was 347 and 368 ms (`daily`) and 402 and 359 ms (`growth`), against 395 and 348 ms and 367 and 271 ms for the fixed baseline. The differences are within the 50 to 100 ms run-to-run spread seen in the baseline, so the two setups are not distinguishable on p95. The reactive lag shows only in a few 5 s windows during ramps (for example 615 ms at 205 s in `daily` run 1, 842 ms at 335 s in `growth` run 1).
+- **`spikes` is where reactive fails.** p95 was 1,704 and 1,490 ms (fixed: 524 and 577 ms), and about 31 percent of requests were slow. Between spikes the scaler drops to 1 or 2 replicas (one step per 30 s at 4 rps), and each spike (4 to 16 to 22 rps) arrives while 1 to 3 replicas are running. 5 s p95 during spikes was 1.0 to 2.5 s. The scaler sees a window that is only partly into the jump (for example 8.0 rps, then 10.4, then 16.4), so it adds replicas in steps, and every new replica needs about 11 s plus up to 5 s to be noticed.
+- **Cost against the slow responses.** Replica-hours per 1,000 requests on `spikes` were about 21 percent lower than fixed, bought with p95 about three times higher. The cheaper setup is not better here.
+- **Traffic was not identical on `spikes`.** Locust sent 3,976 and 4,094 requests against 4,332 and 4,349 for the fixed baseline (5 to 8 percent fewer). Each simulated user sends at most one request per second and waits for the reply, so with 1 to 2.5 s latencies users send less. Report requests served per run next to every latency figure.
+- **Scaling activity.** `daily` and `growth` used 8 and 6 scaling actions per run; `spikes` used 24 to 26 (the scaler follows every spike). No scale-up within 15 s of a scale-down appeared in any run.
+- **No errors** in any run, and no stalls above 3.4 s (the Nginx fix works).
+
+**Decision.** Reactive runs accepted: 6 valid runs. The predictive scaler (Step 7) is compared against these and against the fixed baseline. It must use only past traffic seen by the collector, never the schedule file, otherwise the forecast is an oracle and the comparison is unfair.
+
+---
+
+## 8d. Step 7: Predictive Autoscaler (design, code and trials, 10 Dec 2026)
+
+This section records what was decided and why, then the code and the trial results, so the report follows it.
+
+**Environment check (10 Dec).** `py -3.15` imports statsmodels 0.15.0 and numpy 2.5.5 without error. The final design below needs only numpy (a typical-day lookup), so statsmodels is optional.
+
+### How the design changed
+
+1. **Online Holt damped-trend forecast (rejected).** Fits the last 120 s of rps every 5 s, no training data. Rejected because a 120 s window cannot see a 600 s daily cycle; it only extrapolates the current trend. Wanted: a model that learns the daily cycle from past days.
+2. **Profile matching (drafted, superseded).** Average rps profile from past daily CSVs; the scaler slides its last 2 min of observed rps along the profile to find the phase, then reads 15 s ahead. Superseded by the clock-based version.
+3. **Clock-based seasonal lookup (chosen direction).** The scaler knows the time within the day and reads the typical-day curve at "now + 15 s", like AWS predictive scaling and Netflix Scryer. Terminology for the report: *training* = building the typical-day curve from past days; *prediction* = looking it up at the current time plus the lead time.
+4. **Wall clock.** Decided to use a clock rather than guessing the day start from the first window with rps above 0 (that guess is only accurate to about 5 s and is noisy at `BASE=4`). Two ways to anchor the compressed day: (a) fixed boundary, wall-clock seconds modulo 600, Locust started on a boundary; (b) shared start timestamp passed by the run script to both Locust and the scaler. Option (b) is recommended (simpler, works with existing CSVs). **To confirm which one is used.**
+
+### Decision rule (unchanged from reactive.py)
+
+`eff_rps = max(observed rps, forecast max over the next 15 s)`, then the reactive `decide()` is applied: `ceil(eff_rps / 5)`, range 1 to 5, p95 > 500 ms rule with 15 s warm-up, 30 s scale-down cooldown, one replica down at a time. `PER_REPLICA_RPS=5`, `P95_LIMIT_MS=500`, `COOLDOWN_S=30`, `WARMUP_S=15`, `SLOW_MS=300` must not change. The forecast uses only past traffic or the clock, never `schedule_<pattern>.csv`.
+
+### Training data
+
+- The four existing `daily` runs (`fixed_daily_run1/2`, `reactive` daily run 1/2) all use `SEED=42`. They are one traffic schedule measured four times, not four different days. Averaging them only smooths measurement noise.
+- Their CSVs also contain idle rows at the start and end (collector starts before Locust and stops after it), with different offsets per run.
+- **Decision (user):** more days of data are needed, "the real thing, not a toy". Train on 7 to 10 different days and test on a different day.
+- Planned training days: generated with different seeds; each day varies in peak height (about +-20%), peak timing (+-20 to 30 s) and noise; include 1 or 2 odd days.
+- Training days need no Docker: the profile only needs rps over time, so the schedule generator can produce them in seconds. Rerunning fixed provisioning 10 times would cost about 100 minutes for no extra information.
+- `SEED=42` stays as the held-out test day, so existing fixed and reactive runs remain valid for the comparison. The four existing `daily` runs must **not** go into training (otherwise the forecast is trained on the test day).
+- If extra test days with new seeds are added, fixed and reactive must be rerun on those days.
+- Optional realism: scale a public trace to the 25 rps peak and cut each real day into a 600 s day. Candidates (from memory, not verified, check before citing): Azure Functions trace (per-minute invocation counts, 14 days) and NASA HTTP logs (two months).
+
+### The three traffic patterns and the predictive scaler
+
+- `daily`: smooth cycle from about 4 rps up to 25 and back. The only pattern the profile matches.
+- `spikes`: base about 4 rps with 5 sudden jumps to about 22 rps at random times. The profile has no information about them.
+- `growth`: steady climb from about 4 to 25 rps with no fall. The clock forecast says about 25 rps at 300 s while real traffic is about 14, so it over-provisions.
+- The same daily profile is used on all three patterns. Mismatch on `spikes` and `growth` is expected behaviour, a result for the research question, not a bug. The reactive rule is the only correction there.
+
+### Edge cases to handle and demonstrate (proposals, not implemented)
+
+- **No-show** (forecast says high, traffic stays at base): the max rule keeps replicas up until the clock moves on, then scale-down takes 30 s per replica, so up to about 2 minutes of wasted replica time. Planned fix: compare each forecast with what arrived 15 s later; if observed stays below about half of the forecast for about 30 s, stop trusting the forecast and use reactive only, with faster scale-down.
+- **Surge** (forecast says low, much more traffic arrives): behaviour equals reactive, late by about 11 s startup plus up to 5 s for Nginx; p95 rises meanwhile. Above 25 rps nothing helps (5 replica cap). Possible trade-off: headroom (forecast x 1.2) or a high percentile of the training days instead of the mean.
+- Report both as measured behaviour at the edges: the floor is reactive-level performance, the price of a wrong forecast is idle replica-hours.
+
+### Demo plan
+
+- 3-minute scenarios with a live plot of rps, forecast, replica count and p95, not a 10-minute run.
+- Scenarios: normal day (replicas start before the ramp, recorded fixed and reactive plots beside it); no-show; surge.
+- Needs two new `PATTERN` values in `locustfile.py` (no-show, surge).
+- Only one member has Docker, so the demo runs on that laptop. Keep recorded runs as a backup because startup time varies.
+- Label compressed demo days clearly: in 180 s the 11 s startup is a bigger share of the day than in 600 s.
+
+### Statements for the report
+
+- The profile is trained on earlier days; the test day is a different day.
+- The day clock is given to the scaler (shared start time), which stands in for a real wall-clock reading. A real day is 24 h and cannot be tested, so the day is compressed.
+- Gains are expected on `daily` only; no benefit on `spikes` and `growth` is a valid result.
+- Forecast error (MAPE or RMSE) is computed as the `forecast` column (value 15 s ahead) against `rps` three rows later.
+
+### Code and trials (10 Dec 2026)
+
+**Training data (`make_history.py`).** 8 training days, seeds 1 to 8 (never 42), same raised-cosine daily shape as `locustfile.py`, `BASE=4`, `PEAK=25`. Variation: peak height 0.85, 1.00, 0.84, 1.04, 1.11, 1.09 (x peak range), timing shifts of -14 to +18 s, plus two odd days: seed 7 quiet (x0.55, max 16.3 rps) and seed 8 late peak (x1.10, shifted +60 s). Profile: 600 points, mean peak 24.2 rps at 304 s. Held-out test day (seed 42) against the mean profile: MAE 1.07 rps, RMSE 1.30 rps (the forecast-error floor for `daily`, computed without Docker). Files in `results/history/`.
+
+**Scaler (`controller/predictive.py`).** Reads the profile (`mean` column, headroom 1.0) and the day clock (`--start` unix time, shared with Locust). Every 5 s: forecast = max of the profile over the next 15 s. `eff_rps = max(observed rps, forecast)`, then the reactive `decide()` (same limits, p95 rule, warm-up and cooldown). Reality check: each forecast is compared with the rps observed 15 s later (forecasts of 3 rps or more only); if observed rps is below half of the forecast for 6 ticks (30 s), `trusted` = 0 and the forecast is ignored until a forecast matches again. Scale-down stays one replica per 30 s (must match the reactive runs). Not used in official runs: `--col p90`, `--headroom`. **Settings are fixed from here on; do not tune on the `SEED=42` test day.**
+
+**Run script (`run_predictive.ps1`).** Built from the reactive script: containers restart at 1 replica, 60 s wait after the first successful request, then a shared start timestamp (now + 10 s) is passed to the scaler (`--start`, `--duration 620`) and Locust waits for it. Files: `results\predictive_<pattern>_run<n>_*` (same names as fixed and reactive).
+
+**Trial 1 (manual two-window start): invalid.** The scaler's day clock started about 75 s before Locust (first traffic at 115 s, day 78). The forecast therefore ran about 75 s ahead of the traffic, the scaler over-provisioned on the ramp (4 replicas at 9.6 rps), and the 650 s window ended before the ramp-down finished. Totals: 8,470 requests, 0 errors, p95 675 ms, 1,381 slow, average replicas 3.70. Not comparable, discarded. Useful side result: during the idle period the reality check tripped at 80 s (`trusted` = 0), the forecast was ignored, and replicas fell from 2 to 1 at 110 s; it recovered when traffic arrived at 120 s. This is the no-show behaviour (evidence for the demo). It also shows the cost: the scaler had already gone up to 2 at 75 s because the check needs about 30 s to trip. Unexplained: 5 s p95 of 0.6 to 1.9 s at 375 to 495 s with 5 replicas at 22 to 26 rps, where the fixed baseline held about 300 to 500 ms. Did not repeat in trial run 0.
+
+**Smoke test (alignment).** A 90 s run with `DURATION=90` played the whole daily cycle in 90 s, so the replicas rose and the latency figures mean nothing (mistake in the test, not in the scaler). It still showed the alignment: forecast filled from `t_s` 10 (day 0), first traffic at 15 s. Script runs to the end without errors.
+
+**Trial run 0 (`daily`, `SEED=42`, 600 s, 12:10 to 12:22).**
+
+| Measure | Predictive run 0 | Reactive daily run 1 / 2 | Fixed daily run 1 / 2 |
+|---------|-----------------:|-------------------------:|----------------------:|
+| Requests (Locust) | 8,693 | 8,709 / 8,707 | 8,709 / 8,717 |
+| Errors | 0 | 0 / 0 | 0 / 0 |
+| p95 collector | 376 ms | 347 / 368 ms | 395 / 348 ms |
+| Slow (>300 ms) | 742 (8.4% of 8,788) | 622 (7.1%) / 741 (8.4%) | not counted |
+| Average replicas | 3.56 | 3.45 / 3.46 | 5.0 |
+| Scaling actions | 8 | 8 / 8 | 0 |
+
+Scale-ups at 45, 115, 170 and 185 s; scale-downs at 445, 500, 540 and 615 s. The Locust total is 0.2% below the reactive run, the collector total is 95 above Locust (same readiness-request gap as before).
+
+Observations:
+- p95 and the slow share are not distinguishable from reactive or fixed (differences within the 50 to 100 ms run-to-run spread). One run only.
+- The first scale-up at 45 s (5.0 rps, forecast 5.1) is forecast-driven.
+- The forecast leads observed rps by only about 1 to 2 rps on the ramp (15.4 against 14.8 rps at 170 s). The compressed daily curve rises about 0.1 rps per second, so 15 s ahead is about 1.5 rps, roughly 0.3 replica. Hypothesis: this is why the gain on `daily` is small; the cycle is slow compared with the 15 s lead time.
+- At 185 s the scale-up to 5 came from the p95 rule (1,141 ms), not from the forecast (16.6 rps asks for 4).
+- 5 s p95 reached 1,473 and 1,141 ms at 170 and 185 s, during scale-ups at 3 to 4 replicas. Hypothesis (consistent with reactive trial 3): a new replica loading its model slows the running ones on the shared CPU, so predictive moves this cost earlier but does not remove it. Not tested.
+- Average replicas are not yet comparable: the predictive window is 620 s with about 10 s idle before day 0 at 1 replica, the reactive window 610 s. The analysis must use day 0 to 600 only.
+- To check: that `trusted` is 1 on every row (the printed table showed only the action rows) and that the first non-zero rps appears at about day 0.
+- This trial ran on the test day, so nothing was tuned from it. The official runs use the same code and settings.
+
+### Official predictive runs (10 Dec 2026, 16:52 to 18:04)
+
+`run_predictive.ps1`, 600 s, `PEAK=25`, `BASE=4`, `SEED=42`, start at 1 replica, profile `mean`, headroom 1.0, laptop plugged in and idle. Order: daily, spikes, growth for run 1, then run 2.
+
+| Run | Requests (Locust) | Errors | p95 collector | Slow (>300 ms) | Average replicas | Scaling actions |
+|-----|------------------:|-------:|--------------:|---------------:|-----------------:|----------------:|
+| daily run 1 | 8,707 | 0 | 397 ms | 848 (9.6%) | 3.55 | 8 |
+| daily run 2 | 8,701 | 0 | 339 ms | 587 (6.7%) | 3.60 | 10 |
+| spikes run 1 | 4,015 | 0 | 1,794 ms | 1,095 (26.7%) | 3.49 | 21 |
+| spikes run 2 | 4,227 | **16** | 837 ms | 1,090 (25.3%) | 3.95 | 18 |
+| growth run 1 | 8,711 | 0 | 286 ms | 377 (4.3%) | 4.09 | 6 |
+| growth run 2 | 8,712 | 0 | 278 ms | 322 (3.7%) | 4.11 | 6 |
+
+Slow percentages use the collector request totals (8,804, 8,796, 4,093, 4,308, 8,816, 8,816). Scaling actions are counted from the printed up/down rows and include the final scale-down after traffic ended (t_s 615 or 620); Step 8 recomputes everything from the CSVs over day 0 to 600 only. The predictive window is 620 s with about 10 s idle before day 0, the reactive window 610 s, so average replicas are only roughly comparable until trimmed.
+
+**Comparison (2 runs each)**
+
+| Pattern | Setup | p95 (ms) | Slow share | Average replicas |
+|---------|-------|---------:|-----------:|-----------------:|
+| daily | fixed | 395 / 348 | not counted | 5.0 |
+| daily | reactive | 347 / 368 | 7.1% / 8.4% | 3.45 / 3.46 |
+| daily | predictive | 397 / 339 | 9.6% / 6.7% | 3.55 / 3.60 |
+| spikes | fixed | 524 / 577 | not counted | 5.0 |
+| spikes | reactive | 1,704 / 1,490 | 31.0% / 30.6% | 3.56 / 3.58 |
+| spikes | predictive | 1,794 / 837 | 26.7% / 25.3% | 3.49 / 3.95 |
+| growth | fixed | 367 / 271 | not counted | 5.0 |
+| growth | reactive | 402 / 359 | 10.6% / 7.8% | 3.46 / 3.47 |
+| growth | predictive | 286 / 278 | 4.3% / 3.7% | 4.09 / 4.11 |
+
+**Observations**
+
+- **`daily`: no measurable gain.** p95 and slow share are inside the 50 to 100 ms run-to-run spread (the two predictive runs differ by 58 ms from each other, as much as any difference to reactive). Average replicas are about 3 to 4 percent higher than reactive. The reactive scaler was already at the fixed baseline's p95 on this pattern, so there was little latency left to gain; the only possible gain was cost, and it did not appear. Hypothesis: the compressed cycle rises about 0.1 rps per second, so 15 s of warning is about 0.3 replica (trial run 0), and starting a replica under load slows the others, so starting early moves the cost rather than removing it. Not tested.
+- **`spikes`: no clear gain, large run-to-run spread.** p95 1,794 and 837 ms (reactive 1,704 and 1,490; fixed 524 and 577), slow share 25 to 27 percent against 31 percent for reactive. The two predictive runs differ by a factor of two, so the difference to reactive should not be called real. The forecast is wrong by design here: replicas were held at 4 to 5 while traffic was 4 rps (215 s in run 1 with forecast 19.6; 150 to 230 s in run 2), which is the over-provisioning failure mode.
+- **Reality check works on `spikes`.** `trusted` fell to 0 at about 245 s (run 1) and about 150 s (run 2), the forecast was ignored and replicas stepped down to 1 to 3. Trade-off seen in run 1: at 315 s a spike arrived with 1 replica and p95 reached 2,165 to 2,405 ms; with the forecast still trusted, replicas would have been up but the idle cost higher.
+- **`spikes` run 2 had 16 HTTP 502 errors** (about 0.4 percent of requests). All fixed and reactive runs had 0 errors. Cause not isolated. Hypothesis: the scale-up from 2 to 5 replicas at 315 s (also 2 to 4 at 70 s) left several new containers listed in Docker DNS but still loading the model, and Nginx's 3 tries all hit containers that refuse connections. To check: which rows of `predictive_spikes_run2_metrics.csv` have `errors` above 0. Report the run as found; it is a failure mode of large simultaneous scale-ups, not of the forecast.
+- **`growth`: fewer slow requests, but more replicas, by over-provisioning.** Slow share 4.3 and 3.7 percent against 10.6 and 7.8 percent for reactive, and p95 286 and 278 ms against 402 and 359, at 4.09 and 4.11 average replicas against 3.46 and 3.47 (about 18 percent more; saving against fixed falls from about 31 to about 18 percent). The forecast (the daily profile) is ahead of the real traffic for most of the run (forecast 15.4 rps against 9.4 observed at 170 s, 20.1 against 11.0 at 220 s), so it works as extra headroom. This is not better prediction.
+- **The reality check did not trip on `growth`.** Observed rps stayed above half of the forecast (9.4 against 15.4 is 0.61), so the 50 percent rule never fired. The rule was fixed before the runs and is not changed.
+- **Cost against fixed.** Average replicas 3.5 to 4.1 against 5.0 on every pattern, so predictive still saves about 18 to 30 percent of replica-hours against fixed.
+- **Traffic not identical on `spikes`.** Locust sent 4,015 and 4,227 requests against 4,332 and 4,349 for fixed (users send less when latency is high). Report requests served next to every latency figure.
+- **Answer to the research question (n = 2 per cell, one laptop):** on `daily` forecasting did not improve latency or cost over reactive; on `spikes` it did not help and showed the same lag as reactive; on `growth` it cut slow requests only by running more replicas. Report as found.
+
+### Fourth pattern: bursts (added 10 Dec 2026, after the first official predictive runs)
+
+**Why.** None of `daily`, `spikes` and `growth` is a sharp change on a repeatable schedule: `daily` is too gentle for a 15 s lead time, `spikes` are random, `growth` never repeats. The first results therefore show no gain from forecasting. `bursts` tests the case where forecasting should help (like a scheduled campaign): 3 bursts near 120, 300 and 480 s, each about 60 s at 80 to 100 percent of `PEAK`, `BASE` (4 rps) in between, start jitter of +-5 s, the same every day. State in the report that this pattern was added after seeing the results on the other three. The scaler is not tuned: `predictive.py` and its settings are unchanged.
+
+**Files changed.** `locustfile.py` (new `bursts` branch), `make_history.py` (`--pattern bursts`, writes `results/history_bursts/`), `run_predictive.ps1` (uses `results\history_bursts\profile.csv` when the pattern is `bursts`).
+
+**Training data.** 8 days (seeds 1 to 8, never 42); odd days: seed 7 with bursts at 0.6 of normal height, seed 8 with bursts 30 s late. Profile mean peak 22.9 rps at 153 s. Held-out test day (seed 42) against the mean profile: MAE 1.35 rps, RMSE 2.49 rps (`daily`: 1.07 and 1.30). Step changes cannot be forecast as precisely as a smooth curve.
+
+**Preview of the test day (`SEED=42`, `PEAK=25`, `BASE=4`).** About 4 rps between bursts; bursts of about 20, 21 and 23 to 25 rps, each about 60 s, near 120, 300 and 480 s.
+
+**Expectation.** Lead time is 15 s, but a new replica needs about 11 s plus up to 5 s for Nginx to notice it, so the margin is small and a gain is not guaranteed. Whatever happens is reported as found.
+
+**Runs (10 Dec 2026, 18:28 to 19:44).** `bursts`, `SEED=42`, 600 s, same conditions as before. Fixed run 1 was started twice (the first start was stopped after about 70 s); the results are from the complete second start. Check: `results\fixed_bursts_run1_metrics.csv` should have about 122 rows.
+
+| Setup | Run | Requests (Locust) | Errors | p95 collector | Slow (>300 ms) | Average replicas |
+|-------|----:|------------------:|-------:|--------------:|---------------:|-----------------:|
+| fixed | 1 | 5,586 | 0 | 638 ms | not printed | 5.0 |
+| fixed | 2 | 5,545 | 0 | 637 ms | not printed | 5.0 |
+| reactive | 1 | 5,107 | **27** (HTTP 502) | 1,904 ms | 1,218 (23.5% of 5,174) | 3.37 |
+| reactive | 2 | 4,893 | 0 | 2,090 ms | 1,459 (29.4% of 4,956) | 3.29 |
+
+**Observations (fixed and reactive on `bursts`)**
+
+- Fixed is the latency floor but still misses the 500 ms target: overall p95 637 to 638 ms, and 5 s p95 of 500 to 940 ms during each burst (20 to 24 rps on 5 replicas), the same bunching effect seen on `spikes`. Between bursts p95 is about 100 ms. 0 errors.
+- Reactive saves about 33 to 34 percent of replicas (3.37 and 3.29 against 5.0) but p95 is 3 times the fixed value and 23 to 29 percent of requests are slow. The scaler drops to 1 or 2 replicas between bursts (one step per 30 s at 4 rps) and each burst arrives at 1 to 2 replicas; 5 s p95 was 1.5 to 3.0 s at the burst starts (130, 305 and 490 s).
+- Reactive run 1 had 27 HTTP 502 errors (0.5 percent). Scale-ups of 2 to 3 replicas at once (for example 1 to 3 at 130 s, 1 to 4 at 490 s) are the likely cause: new containers count as running before the model has loaded and Nginx's 3 tries can all hit them. Not isolated. Reactive run 2 had the same jumps and 0 errors.
+- Locust sent fewer requests under reactive (4,893 and 5,107 against 5,545 and 5,586 for fixed): users send less when latency is high. Report requests served next to every latency figure.
+
+**Predictive on `bursts`, first attempt: wrong profile, not a valid test.** The `forecast` column matches the `daily` runs (5.1 at t_s 45, 10.0 at 115, 22.7 to 23.4 at 255 to 310 s, where the bursts profile has nothing), so the scaler used `results\history\profile.csv` instead of `results\history_bursts\profile.csv`: the `$prof` edit in `run_predictive.ps1` was not applied (confirmed: line 24 still had `--profile $profile`; fixed on 11 Dec). The runs are a valid "forecast for the wrong pattern" case and are kept in `results\bursts_daily_profile\`, but they are not the `bursts` predictive result.
+
+| Setup | Run | Requests (Locust) | Errors | p95 collector | Slow (>300 ms) | Average replicas |
+|-------|----:|------------------:|-------:|--------------:|---------------:|-----------------:|
+| predictive (daily profile) | 1 | 5,350 | 0 | 1,261 ms | 1,020 (18.8% of 5,412) | 3.88 |
+| predictive (daily profile) | 2 | 5,302 | **21** (HTTP 502) | 1,299 ms | 1,174 (21.9% of 5,360) | 3.71 |
+
+Seen in these runs: the daily forecast ramps up before the first burst, so 3 replicas were running when it started (reactive: 1); the reality check then tripped (`trusted` = 0 at about 255 to 285 s and 430 to 490 s) because the daily profile forecasts 22 to 23 rps at 4 rps, replicas fell to 2 to 3, and the second and third bursts arrived at 2 to 3 replicas (p95 1.2 to 2.6 s). Part of the lower p95 against reactive is luck of the daily ramp and about 13 percent more replicas.
+
+**Predictive on `bursts`, rerun with the bursts profile (11 Dec 2026, 00:14 to 00:38).** `run_predictive.ps1` fixed (`--profile $prof`), invalid runs moved to `results\bursts_daily_profile\`. The forecast now reads about 4.0 rps between bursts and 6.5, 14.3 and 19.5 rps at t_s 110, 115 and 120, before the first burst (traffic starts rising at about t_s 130).
+
+| Setup | Run | Requests (Locust) | Errors | p95 collector | Slow (>300 ms) | Average replicas |
+|-------|----:|------------------:|-------:|--------------:|---------------:|-----------------:|
+| predictive (bursts profile) | 1 | 5,526 | 0 | 751 ms | 1,457 (26.0% of 5,594) | 3.77 |
+| predictive (bursts profile) | 2 | 5,541 | 4 (HTTP 502) | 756 ms | 1,150 (20.5% of 5,606) | 3.72 |
+
+**Observations**
+
+- **Tail latency improves a lot against reactive.** p95 751 and 756 ms against 1,904 and 2,090 ms (reactive) and 638 and 637 ms (fixed). Requests served are close to fixed (5,526 and 5,541 against 5,586 and 5,545) and well above reactive (5,107 and 4,893), because users are not slowed as much.
+- **Why.** The forecast ramps replicas up before each burst: 4 replicas were running when each burst began (reactive: 1 to 2) and 5 within about 5 s. The reality check never tripped (`trusted` = 1 on every printed row).
+- **Cost.** Average replicas 3.77 and 3.72 against 3.37 and 3.29 (reactive, about 13 percent more) and 5.0 (fixed, about 25 percent fewer). Replica-hours per 1,000 requests served, from the printed totals (windows not trimmed): about 0.116 and 0.114 (predictive), 0.110 and 0.112 (reactive), 0.149 and 0.150 (fixed). So per request served predictive costs about the same as reactive and about 23 percent less than fixed. Step 8 recomputes this over day 0 to 600.
+- **The 300 ms slow share does not separate the setups on this pattern.** Predictive 26.0 and 20.5 percent, reactive 23.5 and 29.4 percent. The Locust percentile table of fixed shows 66% at 290 ms and 75% at 360 ms, so roughly a third of fixed requests are over 300 ms: 5 replicas at 20 to 24 rps are already above that line. Use p95 and requests served for `bursts`; Step 8 counts the fixed slow share from the CSV.
+- **Errors.** 0 and 4 HTTP 502 (reactive 27 and 0; predictive with the daily profile 0 and 21). The one jump of 2 replicas at once (1 to 3 at 115 s in run 2) coincides with the 4 errors; consistent with the earlier hypothesis, not tested.
+- **Cost of starting early.** Starting a replica still disturbs a quiet system: 5 s p95 of 1,048 ms at t_s 295 (4 rps, run 1), 566 ms at 450 and 1,117 ms at 475 (run 2), each while a replica was starting. In run 1 the 450 s scale-up (forecast 4.0) was triggered by the p95 rule, not the forecast.
+- **Caveats for the report.** The pattern was added after the first three showed no gain. The bursts repeat at nearly fixed times by construction (+-5 s jitter in training and test), which favours a time-based forecast; real campaigns drift more. 2 runs per cell, one laptop. The test day is seed 42, not used in training, and nothing was tuned on it.
+- **Answer to the research question (four patterns, n = 2 each).** Forecasting helped when load jumps sharply at predictable times (`bursts`: p95 about 60 percent lower than reactive at similar cost per request served). It did not help when load changes gradually (`daily`), randomly (`spikes`) or without repeating (`growth`, where fewer slow requests came only from running more replicas).
+
+### Step 7 plan
+
+| Sub-step | Task | Status |
+|----------|------|--------|
+| 7a | Generate 7 to 10 training days (different seeds) from the locustfile schedule generator, save as CSV | Done (`controller/make_history.py`, 8 days) |
+| 7b | Build the typical-day profile from the training CSVs (numpy, trimmed, smoothed) | Done (`results/history/profile.csv`, columns `mean` and `p90`) |
+| 7c | `controller/predictive.py`: clock lookup, 15 s lead time, reactive `decide()` as safety net, `forecast` column | Done, trial run 0 passed |
+| 7d | Shared start time in the run script (Locust and scaler begin the day together) | Done (`run_predictive.ps1`) |
+| 7e | Reality check for no-show and surge (and headroom if used) | No-show check coded (`trusted` column); seen once by accident in invalid trial 1; surge and headroom not tested |
+| 7f | Trial runs (300 s), then 6 official runs on `SEED=42` (3 patterns x 2) | Done: trial run 0, then 6 official runs on 10 Dec (16:52 to 18:04) |
+| 7g | No-show and surge patterns in `locustfile.py`, 3-minute demo scenarios, live plot | Not started |
+
+---
+
+## 8e. Step 8: Analysis (11 Dec 2026)
+
+**Script.** `controller/analyze.py` reads every `<setup>_<pattern>_run<n>_metrics.csv`, `_stats.csv` and `_stats_history.csv` (4 patterns x 3 setups x 2 runs = 24 runs), trims each run to the 600 s of traffic (start = first timestamp in `_stats_history.csv`) and writes `results/analysis/`: `summary.md`, `runs.csv`, `by_setup.csv` (and PNG plots if matplotlib is installed; not confirmed). Cost = average replicas x 600 s x 0.05 USD per container-hour per 1,000 requests served (compressed-time units, for comparing setups only). Average replicas are now trimmed to the traffic window and **replace** the untrimmed figures in sections 8b to 8d (for example reactive `daily` 3.49 and 3.50, not 3.45 and 3.46). Requests are collector counts. p95 is the whole-run Locust value (rounded by Locust).
+
+**Results (run 1 / run 2)**
+
+| Pattern | Setup | p95 (ms) | Requests | Errors | Slow >300 ms (%) | Windows >500 ms (%) | Avg replicas | Cost per 1,000 req vs fixed |
+|---------|-------|---------:|---------:|-------:|-----------------:|--------------------:|-------------:|----------------------------:|
+| daily | fixed | 400 / 350 | 8803 / 8798 | 0 / 0 | 9.9 / 7.1 | 12.4 / 5.0 | 5.00 | - |
+| daily | reactive | 350 / 370 | 8804 / 8802 | 0 / 0 | 7.1 / 8.4 | 10.7 / 9.1 | 3.49 / 3.50 | -30% |
+| daily | predictive | 400 / 340 | 8797 / 8796 | 0 / 0 | 9.6 / 6.7 | 13.3 / 9.9 | 3.60 / 3.67 | -27% |
+| spikes | fixed | 540 / 590 | 4417 / 4432 | 0 / 0 | 19.8 / 23.4 | 15.7 / 19.8 | 5.00 | - |
+| spikes | reactive | 1700 / 1500 | 4042 / 4146 | 0 / 0 | 31.0 / 30.6 | 29.8 / 31.4 | 3.57 / 3.59 | -23% |
+| spikes | predictive | 1900 / 840 | 4089 / 4308 | 0 / 16 | 26.8 / 25.3 | 25.0 / 23.1 | 3.54 / 4.02 | -20% |
+| growth | fixed | 370 / 280 | 8822 / 8816 | 0 / 0 | 8.2 / 3.8 | 6.6 / 3.3 | 5.00 | - |
+| growth | reactive | 410 / 360 | 8823 / 8759 | 0 / 0 | 10.6 / 7.8 | 10.7 / 8.3 | 3.43 / 3.44 | -31% |
+| growth | predictive | 290 / 280 | 8778 / 8785 | 0 / 0 | 4.3 / 3.7 | 5.8 / 0.8 | 4.10 / 4.12 | -17% |
+| bursts | fixed | 650 / 650 | 5668 / 5627 | 0 / 0 | 31.3 / 32.1 | 29.8 / 29.8 | 5.00 | - |
+| bursts | reactive | 1900 / 2100 | 5159 / 4945 | 27 / 0 | 23.6 / 29.5 | 24.2 / 30.8 | 3.36 / 3.27 | -26% |
+| bursts | predictive | 750 / 760 | 5589 / 5606 | 0 / 4 | 26.1 / 20.5 | 30.8 / 21.5 | 3.79 / 3.76 | -24% |
+
+Scaling actions (trimmed): daily 8 / 8 reactive and 7 / 9 predictive; spikes 26 / 24 and 20 / 17; growth 6 / 6 and 6 / 6; bursts 15 / 17 and 15 / 16.
+
+**Forecast error (15 s ahead against the rps measured 3 rows later)**
+
+| Pattern | MAE (rps) | RMSE (rps) | MAPE (%) | Forecast ignored by reality check (% of rows) |
+|---------|----------:|-----------:|---------:|----------------------------------------------:|
+| daily | 0.92 / 0.99 | 1.17 / 1.24 | 6 / 8 | 0 / 0 |
+| spikes | 9.15 / 8.89 | 11.24 / 11.02 | 200 / 197 | 37 / 33 |
+| growth | 6.97 / 6.97 | 8.99 / 8.99 | 42 / 42 | 0 / 0 |
+| bursts | 1.63 / 1.80 | 3.07 / 3.47 | 19 / 23 | 0 / 0 |
+
+The pre-run floor from `make_history.py` (training days against the seed 42 day) was RMSE 1.30 for `daily` (measured 1.17 and 1.24) and 2.49 for `bursts` (measured 3.07 and 3.47; cause of the extra error not isolated).
+
+**Findings**
+
+- **`daily`: no gain, although the forecast is accurate** (MAPE 6 to 8 percent). p95, slow share and windows over 500 ms are within the run-to-run spread; predictive uses about 3 to 5 percent more replicas than reactive (3.60 and 3.67 against 3.49 and 3.50). A good forecast does not help when load rises slowly: about 0.1 rps per second, so a 15 s lead is about 1.5 rps.
+- **`spikes`: small, unexplained difference, large spread.** Slow share 26.8 and 25.3 percent against 31.0 and 30.6 (reactive), windows over 500 ms 25.0 and 23.1 against 29.8 and 31.4: the ranges do not overlap, but whole-run p95 is 1900 and 840 ms against 1700 and 1500, predictive run 2 used 4.02 replicas and had 16 HTTP 502 errors, and the forecast itself is useless here (MAPE about 200 percent, ignored by the reality check in about a third of the rows). Earlier wording "no clear gain" stands for p95 and cost; do not present the slow-share difference as forecasting skill. Mechanism not tested (possible: forecast held extra replicas at moments that happened to coincide with spikes). Fixed is far better than both (p95 540 and 590 ms).
+- **`growth`: fixed-level latency at about 4.1 replicas, by over-forecasting.** p95 290 and 280 ms (fixed 370 and 280, reactive 410 and 360), but 20 percent more replicas than reactive (4.10 and 4.12 against 3.43 and 3.44); saving against fixed -17 percent instead of -31. The forecast is ahead of real traffic (MAE about 7 rps, MAPE 42 percent) and acts as headroom, not as prediction.
+- **`bursts`: lower extreme tail, similar cost per request served.** p95 750 and 760 ms against 1900 and 2100 (reactive) and 650 (fixed); 5,589 and 5,606 requests served against 5,159 and 4,945 (reactive) and 5,668 and 5,627 (fixed); cost per 1,000 requests -24 percent against fixed (reactive -26). **But the slow share and the share of windows over 500 ms are mixed**: predictive run 1 is worse than reactive run 1 (26.1 against 23.6 percent slow, 30.8 against 24.2 percent windows), run 2 is better (20.5 against 29.5, 21.5 against 30.8). Windows over 500 ms is about 30 percent for every setup because the bursts occupy 180 s of 600 (30 percent of the windows) and even 5 replicas have p95 above 500 ms at 20 to 24 rps (fixed 29.8 percent). The gain is in how bad the worst requests are (p95 over all requests), not in how often latency exceeds 300 or 500 ms. Reactive also served 8 to 13 percent fewer requests (users send less when latency is high), so its request mix is lighter.
+- **Forecast accuracy alone does not predict benefit.** `daily` has the most accurate forecast and no gain; `bursts` has a rougher forecast (MAPE 19 to 23 percent) and the only clear gain, because load changes sharply within the lead time and on schedule.
+- **Cost against fixed.** Predictive saves 17 to 27 percent of replica cost per request served (growth -17, spikes -20, bursts -24, daily -27); reactive saves 23 to 31 percent.
+- **Errors.** HTTP 502 only in reactive `bursts` run 1 (27), predictive `spikes` run 2 (16) and predictive `bursts` run 2 (4); fixed had none. All follow large simultaneous scale-ups (hypothesis, not tested).
+- **Answer to the research question (4 patterns, 2 runs each, one laptop).** Forecasting improved the worst-case latency only on `bursts` (sharp, repeating load) and did not help on `daily`, `spikes` or `growth`, where its apparent gains came from extra replicas or are not explained. `bursts` was added after the first three patterns showed no gain, and it repeats at nearly fixed times by construction.
+
+**Remaining.** Plots (`timeline_<pattern>.png`, `summary_bars.png`) if matplotlib is installed; copy `summary.md` tables into the report; demo (no-show and surge scenarios, section 8d); Assignment 1 numbers update (DistilBERT, 5 rps per replica); Assignment 2 and the final report; viva preparation.
 
 ---
 
@@ -615,6 +888,11 @@ All p95 values are cumulative over the whole 600 s run. Average rps is collector
 | Assignment 2 draft said slow = over 500 ms, collector uses 300 ms | `SLOW_MS = 300` in `metrics.py`; the draft was written before Step 5 | Kept 300 ms, assignment changed to 300 ms; no rerun |
 | Reactive trial: requests hung 20 to 57 s after scale-down | Nginx default 60 s connect timeout on a removed replica | `proxy_connect_timeout 1s`, `proxy_next_upstream error timeout`, `proxy_next_upstream_tries 3` |
 | Reactive trial: scaler removed a replica and added it back 10 s later | Slow requests after a scale-down pushed p95 over 500 ms in a quiet window | Ignore the p95 rule for 15 s after any scaling action |
+| Predictive spikes run 2: 16 HTTP 502 errors | Not isolated; probably several new replicas not yet loaded when Nginx tried them after a large scale-up (2 to 5) | Reported as found; check `errors` rows in the CSV |
+| Predictive bursts runs used the daily profile (forecast 22 to 23 rps at 4 rps) | `$prof` edit missing in `run_predictive.ps1`, so `--profile` still pointed to `results\history\profile.csv` | Runs moved to `results\bursts_daily_profile\`; script fixed and printed profile path; rerun |
+| Reactive bursts run 1 and predictive bursts run 2: 27 and 21 HTTP 502 | Not isolated; probably scale-ups of 2 to 3 replicas at once while new containers still load the model | Reported as found |
+| Predictive trial 1: forecast ran about 75 s ahead of the traffic | Two windows started by hand; Locust began 75 s after the scaler's day clock | `run_predictive.ps1` passes one shared start timestamp to both |
+| Predictive smoke test: replicas rose to 5 and p95 was 2.2 s | `DURATION=90` played the whole daily cycle in 90 s | Test was only for alignment; numbers ignored |
 
 ---
 
@@ -638,7 +916,6 @@ All p95 values are cumulative over the whole 600 s run. Average rps is collector
 **Team note:** only one member has Docker. All official experiments run on that one machine so conditions stay identical. Other members work on pure-Python parts (scaler decision logic, forecaster, cost model, analysis and plots) using schedule files and shared result CSVs.
 
 
-1. Back up `results\fixed_*` outside the repo (`results/` is in `.gitignore`).
-2. Step 6: run `run_reactive.ps1` (3 patterns x 2 runs, about 70 minutes), `reactive.py` and `nginx.conf` unchanged during the runs; then add the results to section 8c.
-3. Step 7: predictive autoscaler (forecast, `ceil(forecast_rps / 5)`, 15 s lead time, reactive safety net).
-4. Step 8: analysis (p95, share of requests over 300 ms (`slow` column), share of 5 s windows with p95 over 500 ms, replica-hours, cost per 1,000 requests, forecast error; compare against the fixed baseline in section 8b).
+1. Back up `results\fixed_*` outside the repo (results are no longer ignored by git).
+2. Step 7: predictive autoscaler, see section 8d for the design and sub-steps 7a to 7g (forecast from past days and the day clock only, never the schedule file; `ceil(forecast_rps / 5)`, 15 s lead time, reactive safety net, same cooldown, warm-up and limits as Step 6), trials then 6 official runs.
+3. Step 8: analysis (p95, share of requests over 300 ms (`slow` column), share of 5 s windows with p95 over 500 ms, replica-hours, cost per 1,000 requests, forecast error; compare against the fixed baseline in section 8b).

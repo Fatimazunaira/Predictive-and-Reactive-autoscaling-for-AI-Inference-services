@@ -4,7 +4,7 @@ import random
 
 from locust import HttpUser, LoadTestShape, constant_throughput, task
 
-PATTERN = os.environ.get("PATTERN", "daily")      # daily | spikes | growth
+PATTERN = os.environ.get("PATTERN", "daily")      # daily | spikes | growth | bursts
 DURATION = int(os.environ.get("DURATION", 600))   # seconds
 PEAK = float(os.environ.get("PEAK", 150))         # max rps
 BASE = float(os.environ.get("BASE", 20))          # min rps
@@ -27,6 +27,13 @@ def build_schedule(pattern, duration, base, peak, seed):
             length = rng.randint(int(window * 0.2), int(window * 0.35))
             height = rng.uniform(0.6 * peak, peak)
             for t in range(start, min(start + length, duration)):
+                sched[t] = height
+    elif pattern == "bursts":
+        sched = [base] * duration
+        for c in (0.2, 0.5, 0.8):                      # bursts start near 120, 300, 480 s
+            start = int(c * duration + rng.uniform(-5, 5))
+            height = rng.uniform(0.8, 1.0) * peak
+            for t in range(max(0, start), min(start + int(0.1 * duration), duration)):
                 sched[t] = height
     else:
         raise ValueError(f"unknown PATTERN: {pattern}")

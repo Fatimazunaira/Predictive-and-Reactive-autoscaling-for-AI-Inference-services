@@ -1,4 +1,4 @@
-$patterns = "daily","spikes","growth"
+$patterns = "bursts"
 $ready = '{"text":"I love this product"}'
 
 foreach ($run in 1,2) {
